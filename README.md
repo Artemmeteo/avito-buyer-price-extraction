@@ -3,9 +3,9 @@
 Для каждого `chat_id` нужно вернуть максимальную приемлемую цену в исходном написании
 или `NONE`. Категории Goods, Transport, Realty и Services имеют равный вес.
 
-Сейчас доступны исследование данных, оценка покрытия кандидатов, пакетный инференс
-диагностической модели `last_match`, локальная оценка предсказаний и проверка формата
-ответа. Первый обучаемый подход в [плане экспериментов](docs/plan.md) — CatBoostRanker.
+Проект поддерживает исследование данных, оценку покрытия кандидатов, обучение
+CatBoostRanker на CPU, пакетный инференс и проверку формата ответа. Для сравнения
+доступна диагностическая модель `last_match`. [План экспериментов](docs/plan.md).
 
 ## Локальный запуск
 
@@ -63,6 +63,64 @@ task eda
 Команда `task eda` установит зависимости группы `eda` и сохранит локальный
 отчёт `artifacts/01_eda.html`. Перед коммитом очистите выводы ячеек.
 Переписки, подготовленный Parquet, CSV, веса и `.env` исключены из Git.
+
+## Обучение и повторный запуск CatBoost
+
+После `task prepare` выполните
+
+```bash
+task train MODEL=catboost
+```
+
+Для записи в работающий локальный MLflow запустите команду с
+`BUYER_PRICE_TRACKING_ENABLED=true`. По умолчанию Task использует
+`CONFIG=configs/models/catboost.yaml` и `CANDIDATES_CONFIG=configs/candidates.yaml`.
+Оба пути можно переопределить. Эквивалентная команда CLI
+
+```bash
+uv run --locked --group catboost --group tracking buyer-price train --model catboost \
+  --config configs/models/catboost.yaml --candidates-config configs/candidates.yaml
+```
+
+Для ранней остановки используется holdout Pool. Глобальный порог выбирается
+по Macro-F1 на полном holdout, затем модель оценивается на всей val.
+Время обучения складывается из времени построения Pool и вызова `fit`.
+Размер `model.cbm` измеряется в десятичных МБ.
+
+Команда печатает оба Macro-F1 и пути к запуску и модели. В каталоге
+`artifacts/experiments/catboost/<UUID>/` находятся ответы на val в `predictions.csv`,
+ответы на holdout в `holdout_predictions.csv`, файлы `metrics.json`, `result.json`,
+`run.json` и `training_report.json` со счётчиками Pool, весами и важностью признаков.
+Передайте напечатанный путь к каталогу `model/` в `MODEL_DIR` (в CLI — `--model-dir`).
+При загрузке проверяются схема признаков и SHA-256 модели. Порог и настройки
+генератора берутся из `manifest.json`.
+
+После двух дополнительных экспериментов выбран исходный baseline
+`catboost.yaml` (holdout Macro-F1 0,816516, val Macro-F1 0,830618).
+Результаты и аргументация приведены в [docs/catboost.md](docs/catboost.md).
+Команда для воспроизведения обучения с той же конфигурацией
+
+```bash
+BUYER_PRICE_TRACKING_ENABLED=false task train MODEL=catboost \
+  CONFIG=configs/models/catboost.yaml CANDIDATES_CONFIG=configs/candidates.yaml
+```
+
+Для выбранной локальной модели путь хранится в `artifacts/baselines/catboost-best.json`.
+Следующие команды воспроизводят инференс из этого bundle и проверку формата.
+
+```bash
+model_dir='artifacts/experiments/catboost/fb4c0ec8-6aa1-4372-ac47-6d64bfe534ac/model'
+export BUYER_PRICE_TRACKING_ENABLED=false
+task predict MODEL=catboost MODEL_DIR="$model_dir" SPLIT=val FILE=artifacts/catboost_val.csv
+task evaluate SPLIT=val FILE=artifacts/catboost_val.csv
+task predict MODEL=catboost MODEL_DIR="$model_dir" SPLIT=holdout FILE=artifacts/catboost_holdout.csv
+task evaluate SPLIT=holdout FILE=artifacts/catboost_holdout.csv
+task experiment MODEL=catboost MODEL_DIR="$model_dir" SPLIT=val
+task predict MODEL=catboost MODEL_DIR="$model_dir" SPLIT=test FILE=artifacts/baselines/answer.csv
+task validate-submission FILE=artifacts/baselines/answer.csv
+```
+
+При повторном обучении подставьте новый путь к `model/` из вывода `task train`.
 
 ## Генерация предсказаний
 
@@ -143,8 +201,9 @@ BUYER_PRICE_TRACKING_ENABLED=false task experiment MODEL=last_match SPLIT=holdou
 
 Для holdout сначала выполните `task prepare`. Команда Task подключает группу
 `tracking`. Обычный запуск через uv при выключенном трекинге работает с базовыми
-зависимостями. Размер батча берётся из `configs/pipeline.yaml`, seed из
-`configs/data.yaml`. Для `last_match` время обучения равно нулю. Замер инференса
+зависимостями для `last_match`. Размер батча берётся из `configs/pipeline.yaml`,
+seed — из `configs/data.yaml` для `last_match` и манифеста модели для CatBoost.
+При оценке готовой модели время обучения равно нулю. Замер инференса
 охватывает вызов `predict_dialogues` вместе с проверкой ответов.
 
 Каждый запуск создаёт отдельный каталог. По умолчанию результаты находятся
@@ -160,7 +219,7 @@ BUYER_PRICE_TRACKING_ENABLED=false task experiment MODEL=last_match SPLIT=holdou
 
 ## Трекинг экспериментов
 
-Локальный MLflow 3.18.2 с PostgreSQL и RustFS готов к первому обучению. Для
+Локальный MLflow 3.18.2 использует PostgreSQL и RustFS. Для
 проверки установки выполните `task mlflow:up`, затем `task mlflow:smoke`.
 Интерфейс доступен по адресу [http://127.0.0.1:5001](http://127.0.0.1:5001).
 Настройки, команды повседневной работы, проверка после перезапуска и диагностика
@@ -173,7 +232,9 @@ BUYER_PRICE_TRACKING_ENABLED=true task experiment MODEL=last_match SPLIT=val
 ```
 
 После локального сохранения адаптер передаёт в MLflow метаданные, агрегированные
-метрики и `metrics.json`. Предсказания остаются локально. При ошибке трекера
+метрики и `metrics.json`. При обучении оба сплита записываются в один run
+вместе с `model/model.cbm` и `model/manifest.json`. CSV и отчёт обучения
+остаются локально. При ошибке трекера
 команда завершается с ошибкой и показывает путь к сохранённым результатам.
 
 ## Наблюдение, повлиявшее на выбор модели
@@ -184,8 +245,8 @@ Macro-F1 **0,496680**. Среди кандидатов был точный эт�
 В Services эвристика вернула 379 цен, точных совпадений было 30 при 47 эталонах.
 
 Один тип ошибки в Services — извлечение веса груза как цены. Синтетический пример
-«Нужно перевезти 40 кг» даёт ответ `40` при эталоне `NONE`. Поэтому в первом
-эксперименте проверим контекст числа, в частности единицы измерения. Каждая
+«Нужно перевезти 40 кг» даёт ответ `40` при эталоне `NONE`. Поэтому признаки
+CatBoost учитывают контекст числа, в частности единицы измерения. Каждая
 группа кандидатов заканчивается явным вариантом `NONE`.
 
 Расширенный генератор покрыл 1 247 из 1 264 эталонов на val. Среднее число
