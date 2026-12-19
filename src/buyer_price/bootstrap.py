@@ -14,9 +14,15 @@ def create_experiment_tracker() -> ExperimentTracker:
     return create_tracker(TrackingSettings())
 
 
-def create_predictor(model_name: str) -> PricePredictor:
+def create_predictor(model_name: str, model_dir: Path | None = None) -> PricePredictor:
     if model_name == "last_match":
         return LastMatchPredictor()
+    if model_name == "catboost":
+        if model_dir is None:
+            raise ValueError("CatBoost requires model_dir with manifest.json and model.cbm")
+        from buyer_price.infrastructure.models.catboost.bundle import load_model_bundle
+
+        return load_model_bundle(model_dir)
     raise ValueError(f"Unknown model: {model_name}")
 
 
