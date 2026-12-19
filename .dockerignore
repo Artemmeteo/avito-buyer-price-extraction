@@ -1,0 +1,9 @@
+*
+!pyproject.toml
+!uv.lock
+!.python-version
+!README.md
+!src/
+!src/**/*.py
+!configs/
+!configs/**/*.yaml

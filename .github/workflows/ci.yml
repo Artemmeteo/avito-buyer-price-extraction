@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - master
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Quality and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Install locked dependencies
+        run: uv sync --locked --group catboost
+
+      - name: Check notebook outputs
+        run: python scripts/check_notebooks.py
+
+      - name: Build wheel
+        run: uv build --wheel
+
+      - name: Lint
+        run: uv run --locked ruff check .
+
+      - name: Check formatting
+        run: uv run --locked ruff format --check .
+
+      - name: Test with branch coverage
+        id: tests
+        run: uv run --locked --group catboost pytest -q
+
+      - name: Upload coverage report
+        if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: coverage-report
+          path: coverage.xml
+          if-no-files-found: error
+
+  compose-config:
+    name: Validate tracking Compose configuration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Validate Compose with synthetic environment
+        shell: bash
+        run: |
+          tracking_env=$(mktemp)
+          trap 'rm -f "$tracking_env"' EXIT
+          cat > "$tracking_env" <<'ENV'
+          MLFLOW_HOST_PORT=5001
+          POSTGRES_DB=mlflow
+          POSTGRES_USER=mlflow
+          POSTGRES_PASSWORD=synthetic-ci-password
+          RUSTFS_ACCESS_KEY=synthetic-ci-access
+          RUSTFS_SECRET_KEY=synthetic-ci-secret
+          MLFLOW_ARTIFACT_BUCKET=mlflow-artifacts
+          ENV
+          docker compose --env-file "$tracking_env" --project-name buyer-price-tracking --file docker-compose.yml config --quiet

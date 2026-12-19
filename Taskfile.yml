@@ -1,0 +1,186 @@
+version: "3"
+
+dotenv: [".env"]
+
+vars:
+  TRACKING_COMPOSE: docker compose --env-file .env.tracking --project-name buyer-price-tracking --file docker-compose.yml
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+    silent: true
+
+  install:
+    desc: Install locked development dependencies
+    cmds:
+      - uv sync --locked
+
+  mlflow:init:
+    desc: Initialize private tracking server settings
+    cmds:
+      - uv run --locked python scripts/init_tracking_env.py
+
+  mlflow:config:
+    desc: Validate the tracking Compose configuration
+    cmds:
+      - '{{.TRACKING_COMPOSE}} config --quiet'
+
+  mlflow:up:
+    desc: Start the tracking stack and wait until ready
+    cmds:
+      - task: mlflow:init
+      - task: mlflow:config
+      - '{{.TRACKING_COMPOSE}} build init-bucket'
+      - '{{.TRACKING_COMPOSE}} up -d --wait --wait-timeout 180'
+
+  mlflow:bucket:
+    desc: Ensure the tracking artifact bucket exists and is accessible
+    cmds:
+      - '{{.TRACKING_COMPOSE}} run --rm --build init-bucket'
+
+  mlflow:smoke:
+    desc: Log and verify a synthetic MLflow run
+    cmds:
+      - uv run --locked --group tracking python scripts/smoke_mlflow.py
+
+  mlflow:verify:
+    desc: Verify an existing smoke run (RUN_ID=...)
+    requires:
+      vars: [RUN_ID]
+    env:
+      SMOKE_RUN_ID: '{{.RUN_ID}}'
+    cmds:
+      - uv run --locked --group tracking python scripts/smoke_mlflow.py --run-id "$SMOKE_RUN_ID"
+
+  mlflow:ps:
+    desc: Show tracking stack status
+    cmds:
+      - '{{.TRACKING_COMPOSE}} ps'
+
+  mlflow:logs:
+    desc: Show recent tracking stack logs
+    cmds:
+      - '{{.TRACKING_COMPOSE}} logs --tail 100'
+
+  mlflow:down:
+    desc: Stop the tracking stack and preserve its volumes
+    cmds:
+      - '{{.TRACKING_COMPOSE}} down'
+
+  hooks:
+    desc: Install pre-commit and pre-push hooks
+    cmds:
+      - uv run --locked pre-commit install
+
+  lint:
+    desc: Check code, formatting and notebook outputs
+    cmds:
+      - uv run --locked ruff check .
+      - uv run --locked ruff format --check .
+      - uv run --locked python scripts/check_notebooks.py
+
+  format:
+    desc: Apply safe Ruff fixes and formatting
+    cmds:
+      - uv run --locked ruff check . --fix
+      - uv run --locked ruff format .
+
+  test:
+    desc: Run tests with branch coverage
+    cmds:
+      - uv run --locked --group catboost pytest -q
+
+  check:
+    desc: Run local quality checks
+    cmds:
+      - task: lint
+      - task: test
+
+  data:
+    desc: Download missing Stepik CSVs and verify SHA-256
+    cmds:
+      - uv run --locked buyer-price download
+
+  validate-data:
+    desc: Verify Stepik files and validate dialogue schemas
+    cmds:
+      - uv run --locked buyer-price validate-data
+
+  prepare:
+    desc: Clean training data and make a reproducible internal holdout
+    cmds:
+      - uv run --locked buyer-price prepare
+
+  eda:
+    desc: Execute EDA locally and export a private HTML report
+    cmds:
+      - >-
+        uv run --locked --group eda jupyter nbconvert --execute --to html
+        --ExecutePreprocessor.timeout=180 --output-dir="${BUYER_PRICE_ARTIFACTS_DIR:-artifacts}"
+        notebooks/01_eda.ipynb
+
+  predict:
+    desc: Generate predictions (MODEL=last_match SPLIT=val|holdout|test FILE=...)
+    requires:
+      vars: [MODEL, SPLIT]
+    vars:
+      OUTPUT: '{{if eq .SPLIT "test"}}{{.FILE | default "answer.csv"}}{{else}}{{.FILE | default ""}}{{end}}'
+    env:
+      PREDICTION_MODEL: '{{.MODEL}}'
+      PREDICTION_SPLIT: '{{.SPLIT}}'
+      PREDICTIONS_FILE: '{{.OUTPUT}}'
+    preconditions:
+      - sh: 'test -n "$PREDICTIONS_FILE"'
+        msg: FILE is required for val and holdout predictions.
+    cmds:
+      - uv run --locked buyer-price predict --model "$PREDICTION_MODEL" --split "$PREDICTION_SPLIT" --output "$PREDICTIONS_FILE"
+
+  experiment:
+    desc: Evaluate and save an experiment (MODEL=last_match SPLIT=val|holdout)
+    requires:
+      vars: [MODEL, SPLIT]
+    env:
+      EXPERIMENT_MODEL: '{{.MODEL}}'
+      EXPERIMENT_SPLIT: '{{.SPLIT}}'
+    cmds:
+      - uv run --locked --group tracking buyer-price experiment --model "$EXPERIMENT_MODEL" --split "$EXPERIMENT_SPLIT"
+
+  candidates:
+    desc: Measure candidate coverage (SPLIT=train|holdout|val)
+    requires:
+      vars: [SPLIT]
+    env:
+      COVERAGE_SPLIT: '{{.SPLIT}}'
+    cmds:
+      - uv run --locked buyer-price candidate-coverage --split "$COVERAGE_SPLIT"
+
+  evaluate:
+    deps: [data]
+    desc: Score predictions (FILE=predictions.csv SPLIT=val or holdout)
+    vars:
+      SPLIT: '{{.SPLIT | default "val"}}'
+    requires:
+      vars: [FILE]
+    env:
+      EVALUATION_SPLIT: '{{.SPLIT}}'
+      PREDICTIONS_FILE: '{{.FILE}}'
+    cmds:
+      - uv run --locked buyer-price evaluate "$PREDICTIONS_FILE" --split "$EVALUATION_SPLIT"
+
+  validate-submission:
+    deps: [data]
+    desc: Check answer.csv against test IDs
+    vars:
+      FILE: '{{.FILE | default "answer.csv"}}'
+    env:
+      PREDICTIONS_FILE: '{{.FILE}}'
+    cmds:
+      - uv run --locked buyer-price validate "$PREDICTIONS_FILE"
+
+  colab:
+    desc: Build a source ZIP for Colab
+    cmds:
+      - uv run --locked python scripts/check_notebooks.py
+      - uv run --locked python scripts/package_colab.py
