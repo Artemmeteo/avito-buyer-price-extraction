@@ -103,14 +103,20 @@ def save_model_bundle(
     return model_dir
 
 
-def load_model_bundle(model_dir: Path) -> CatBoostPredictor:
+def load_manifest(model_dir: Path) -> ModelManifest:
     manifest_file = model_dir / "manifest.json"
-    model_file = model_dir / "model.cbm"
-    for path in (manifest_file, model_file):
-        if not path.is_file():
-            raise FileNotFoundError(f"Missing CatBoost bundle file: {path}")
+    if not manifest_file.is_file():
+        raise FileNotFoundError(f"Missing CatBoost bundle file: {manifest_file}")
     manifest = ModelManifest.model_validate_json(manifest_file.read_bytes())
     manifest.check_schema()
+    return manifest
+
+
+def load_model_bundle(model_dir: Path) -> CatBoostPredictor:
+    manifest = load_manifest(model_dir)
+    model_file = model_dir / "model.cbm"
+    if not model_file.is_file():
+        raise FileNotFoundError(f"Missing CatBoost bundle file: {model_file}")
     verify(model_file, manifest.model_sha256)
 
     from catboost import CatBoostRanker
