@@ -1,0 +1,21 @@
+[project]
+name = "buyer-price-tracking-server"
+version = "0.1.0"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "mlflow==3.18.2",
+    "boto3>=1.40,<2",
+    "psycopg[binary]>=3.2,<4",
+]
+
+[dependency-groups]
+dev = [
+    "boto3>=1.40,<2",
+    "pytest>=8.4,<10",
+    "pytest-cov>=7,<8",
+]
+
+[tool.pytest.ini_options]
+addopts = "--cov=init_bucket --cov-branch --cov-fail-under=90"
+testpaths = ["tests"]
+pythonpath = ["."]
