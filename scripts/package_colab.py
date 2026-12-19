@@ -14,6 +14,7 @@ files = [
         ".env.example",
         "README.md",
         "docs/plan.md",
+        "docs/catboost.md",
         "docs/mlflow.md",
         "Taskfile.yml",
         ".pre-commit-config.yaml",
