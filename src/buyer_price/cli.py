@@ -1,5 +1,6 @@
 import argparse
 import csv
+import json
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Literal
@@ -16,6 +17,7 @@ from buyer_price.bootstrap import (
     create_candidate_generator,
     create_experiment_tracker,
     create_predictor,
+    train_model,
 )
 from buyer_price.config import PipelineConfig, Settings
 from buyer_price.data import SplitConfig, load_dataset, prepare, read_prepared
@@ -37,13 +39,19 @@ def main() -> None:
     evaluation = commands.add_parser("evaluate")
     evaluation.add_argument("predictions", type=Path)
     evaluation.add_argument("--split", choices=["val", "holdout"], default="val")
+    training = commands.add_parser("train")
+    training.add_argument("--model", choices=["catboost"], required=True)
+    training.add_argument("--config", type=Path, default=Path("configs/models/catboost.yaml"))
+    training.add_argument("--candidates-config", type=Path, default=Path("configs/candidates.yaml"))
     prediction = commands.add_parser("predict")
     prediction.add_argument("--model", required=True)
+    prediction.add_argument("--model-dir", type=Path)
     prediction.add_argument("--split", choices=["val", "holdout", "test"], required=True)
     prediction.add_argument("--output", type=Path, required=True)
     prediction.add_argument("--config", type=Path, default=Path("configs/pipeline.yaml"))
     experiment = commands.add_parser("experiment")
     experiment.add_argument("--model", required=True)
+    experiment.add_argument("--model-dir", type=Path)
     experiment.add_argument("--split", choices=["val", "holdout"], required=True)
     coverage = commands.add_parser("candidate-coverage")
     coverage.add_argument("--split", choices=["train", "holdout", "val"], required=True)
@@ -60,10 +68,17 @@ def main() -> None:
         elif args.command == "prepare":
             report = prepare(settings.data_dir, settings.artifacts_dir / "prepared", args.config)
             print(report.model_dump_json(indent=2))
+        elif args.command == "train":
+            directory = train_model(args.model, settings, args.config, args.candidates_config)
+            metrics = json.loads((directory / "metrics.json").read_text(encoding="utf-8"))
+            print(f"Saved experiment to {directory}")
+            print(f"Saved model to {directory / 'model'}")
+            for split in ("holdout", "val"):
+                print(f"{split} Macro-F1 {metrics[f'{split}/macro_f1']:.6f}")
         elif args.command == "predict":
-            run_predict(args.model, args.split, args.output, args.config, settings)
+            run_predict(args.model, args.split, args.output, args.config, settings, args.model_dir)
         elif args.command == "experiment":
-            run_model_experiment(args.model, args.split, settings)
+            run_model_experiment(args.model, args.split, settings, args.model_dir)
         elif args.command == "candidate-coverage":
             run_candidate_coverage(args.split, args.config, settings)
         else:
@@ -86,14 +101,27 @@ def main() -> None:
         parser.error(str(error))
 
 
-def run_model_experiment(model: str, split: Literal["val", "holdout"], settings: Settings) -> None:
-    predictor = create_predictor(model)
+def run_model_experiment(
+    model: str, split: Literal["val", "holdout"], settings: Settings, model_dir: Path | None = None
+) -> None:
+    predictor = create_predictor(model, model_dir)
     config = PipelineConfig.model_validate(
         yaml.safe_load(Path("configs/pipeline.yaml").read_text(encoding="utf-8"))
     )
-    data_config = SplitConfig.model_validate(
-        yaml.safe_load(Path("configs/data.yaml").read_text(encoding="utf-8"))
-    )
+    train_sha = None
+    params = None
+    if model == "catboost" and model_dir is not None:
+        from buyer_price.infrastructure.models.catboost.bundle import load_manifest
+        from buyer_price.infrastructure.models.catboost.config import model_params
+
+        manifest = load_manifest(model_dir)
+        seed = manifest.catboost_config.seed
+        train_sha = manifest.training_dataset_sha256
+        params = model_params(manifest.catboost_config, manifest.threshold, manifest.best_iteration)
+    else:
+        seed = SplitConfig.model_validate(
+            yaml.safe_load(Path("configs/data.yaml").read_text(encoding="utf-8"))
+        ).seed
     prepared = settings.artifacts_dir / "prepared"
     examples = read_labeled_split(settings.data_dir, prepared, split)
     dataset = settings.data_dir / "val.csv" if split == "val" else prepared / "train.parquet"
@@ -101,7 +129,9 @@ def run_model_experiment(model: str, split: Literal["val", "holdout"], settings:
         predictor,
         examples,
         model_name=model,
-        seed=data_config.seed,
+        seed=seed,
+        training_dataset_sha256=train_sha,
+        model_params=params,
         dataset_sha256=sha256(dataset),
         split=split,
         training_seconds=0,
@@ -121,9 +151,10 @@ def run_predict(
     output: Path,
     config_path: Path,
     settings: Settings,
+    model_dir: Path | None = None,
 ) -> None:
     config = PipelineConfig.model_validate(yaml.safe_load(config_path.read_text(encoding="utf-8")))
-    predictor = create_predictor(model)
+    predictor = create_predictor(model, model_dir)
     if split == "test":
         dialogues = read_test_dialogues(settings.data_dir)
     else:

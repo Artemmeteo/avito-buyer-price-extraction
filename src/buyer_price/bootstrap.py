@@ -4,7 +4,7 @@ import yaml
 
 from buyer_price.application.ports import CandidateGenerator, PricePredictor
 from buyer_price.application.tracking import ExperimentTracker
-from buyer_price.config import TrackingSettings
+from buyer_price.config import Settings, TrackingSettings
 from buyer_price.infrastructure.candidates import CandidateConfig, RegexCandidateGenerator
 from buyer_price.infrastructure.models.last_match import LastMatchPredictor
 from buyer_price.infrastructure.tracking import create_tracker
@@ -12,6 +12,18 @@ from buyer_price.infrastructure.tracking import create_tracker
 
 def create_experiment_tracker() -> ExperimentTracker:
     return create_tracker(TrackingSettings())
+
+
+def train_model(
+    model_name: str, settings: Settings, config_path: Path, candidates_config_path: Path
+) -> Path:
+    if model_name == "catboost":
+        from buyer_price.infrastructure.models.catboost.training import train_catboost
+
+        return train_catboost(
+            settings, config_path, candidates_config_path, create_experiment_tracker()
+        )
+    raise ValueError(f"Unknown training model: {model_name}")
 
 
 def create_predictor(model_name: str, model_dir: Path | None = None) -> PricePredictor:

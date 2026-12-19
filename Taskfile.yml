@@ -121,31 +121,52 @@ tasks:
         --ExecutePreprocessor.timeout=180 --output-dir="${BUYER_PRICE_ARTIFACTS_DIR:-artifacts}"
         notebooks/01_eda.ipynb
 
+  train:
+    desc: Train CatBoost on prepared data (MODEL=catboost CONFIG=... CANDIDATES_CONFIG=...)
+    requires:
+      vars: [MODEL]
+    env:
+      TRAIN_MODEL: '{{.MODEL}}'
+      TRAIN_CONFIG: '{{.CONFIG | default "configs/models/catboost.yaml"}}'
+      TRAIN_CANDIDATES_CONFIG: '{{.CANDIDATES_CONFIG | default "configs/candidates.yaml"}}'
+    cmds:
+      - >-
+        uv run --locked --group catboost --group tracking buyer-price train
+        --model "$TRAIN_MODEL" --config "$TRAIN_CONFIG" --candidates-config "$TRAIN_CANDIDATES_CONFIG"
+
   predict:
-    desc: Generate predictions (MODEL=last_match SPLIT=val|holdout|test FILE=...)
+    desc: Generate predictions (MODEL=last_match|catboost MODEL_DIR=... SPLIT=val|holdout|test FILE=...)
     requires:
       vars: [MODEL, SPLIT]
     vars:
       OUTPUT: '{{if eq .SPLIT "test"}}{{.FILE | default "answer.csv"}}{{else}}{{.FILE | default ""}}{{end}}'
     env:
       PREDICTION_MODEL: '{{.MODEL}}'
+      PREDICTION_MODEL_DIR: '{{.MODEL_DIR | default ""}}'
       PREDICTION_SPLIT: '{{.SPLIT}}'
       PREDICTIONS_FILE: '{{.OUTPUT}}'
     preconditions:
       - sh: 'test -n "$PREDICTIONS_FILE"'
         msg: FILE is required for val and holdout predictions.
     cmds:
-      - uv run --locked buyer-price predict --model "$PREDICTION_MODEL" --split "$PREDICTION_SPLIT" --output "$PREDICTIONS_FILE"
+      - >-
+        uv run --locked {{if eq .MODEL "catboost"}}--group catboost{{end}} buyer-price predict
+        --model "$PREDICTION_MODEL" --split "$PREDICTION_SPLIT" --output "$PREDICTIONS_FILE"
+        {{if .MODEL_DIR}}--model-dir "$PREDICTION_MODEL_DIR"{{end}}
 
   experiment:
-    desc: Evaluate and save an experiment (MODEL=last_match SPLIT=val|holdout)
+    desc: Evaluate and save an experiment (MODEL=last_match|catboost MODEL_DIR=... SPLIT=val|holdout)
     requires:
       vars: [MODEL, SPLIT]
     env:
       EXPERIMENT_MODEL: '{{.MODEL}}'
+      EXPERIMENT_MODEL_DIR: '{{.MODEL_DIR | default ""}}'
       EXPERIMENT_SPLIT: '{{.SPLIT}}'
     cmds:
-      - uv run --locked --group tracking buyer-price experiment --model "$EXPERIMENT_MODEL" --split "$EXPERIMENT_SPLIT"
+      - >-
+        uv run --locked --group tracking {{if eq .MODEL "catboost"}}--group catboost{{end}}
+        buyer-price experiment --model "$EXPERIMENT_MODEL" --split "$EXPERIMENT_SPLIT"
+        {{if .MODEL_DIR}}--model-dir "$EXPERIMENT_MODEL_DIR"{{end}}
 
   candidates:
     desc: Measure candidate coverage (SPLIT=train|holdout|val)
