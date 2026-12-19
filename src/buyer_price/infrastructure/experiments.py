@@ -1,7 +1,7 @@
 import json
 import shutil
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -24,11 +24,24 @@ def _write_json(path: Path, data: object) -> None:
     path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
+def validate_model_files(files: Sequence[Path]) -> None:
+    names = {path.name for path in files}
+    if len(names) != len(files) or not names <= {"model.cbm", "manifest.json"}:
+        raise ValueError("Expected distinct model.cbm or manifest.json artifacts")
+    for path in files:
+        if not path.is_file() or path.is_symlink():
+            raise ValueError(f"Expected a regular model file: {path}")
+
+
 def save_experiment(
     output_root: Path,
     result: ExperimentResult,
     predictions: Mapping[str, str],
     tracker: ExperimentTracker,
+    *,
+    model_files: Sequence[Path] | None = None,
+    holdout_predictions: Mapping[str, str] | None = None,
+    training_report: Mapping[str, object] | None = None,
 ) -> Path:
     if Path(result.model_name).name != result.model_name or result.model_name == "..":
         raise ValueError("Expected a single directory name for model_name")
@@ -38,13 +51,26 @@ def save_experiment(
     with TemporaryDirectory(dir=model_dir) as temporary:
         staging = Path(temporary)
         write_predictions(staging / "predictions.csv", predictions)
+        if holdout_predictions is not None:
+            write_predictions(staging / "holdout_predictions.csv", holdout_predictions)
+        if training_report is not None:
+            _write_json(staging / "training_report.json", dict(training_report))
+        if model_files:
+            validate_model_files(model_files)
+            (staging / "model").mkdir()
+            for path in model_files:
+                shutil.copyfile(path, staging / "model" / path.name)
         _write_json(staging / "metrics.json", build_metrics(result))
         _write_json(staging / "result.json", result.model_dump(mode="json"))
         _write_json(staging / "run.json", {"mlflow_run_id": None})
         staging.rename(directory)
 
     try:
-        run_id = tracker.log_run(result)
+        if model_files:
+            published = [directory / "model" / path.name for path in model_files]
+            run_id = tracker.log_run(result, model_files=published)
+        else:
+            run_id = tracker.log_run(result)
     except Exception as error:
         raise RuntimeError(f"Tracking failed. Local results saved in {directory}") from error
     if run_id is not None:

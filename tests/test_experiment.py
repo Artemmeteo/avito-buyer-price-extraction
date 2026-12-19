@@ -119,3 +119,60 @@ def test_failed_local_write_skips_tracker(tmp_path, experiment):
         save_experiment(tmp_path, experiment[0], {"00": ""}, tracker)
     assert not tracker.results
     assert not list((tmp_path / "fake").iterdir())
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_training_run_published_before_tracking(tmp_path, experiment, fail):
+    result, predictions = experiment
+    files = [tmp_path / "model.cbm", tmp_path / "manifest.json"]
+    for path in files:
+        path.write_bytes(path.name.encode())
+    report = {"train": {"skipped_uncovered": 2}, "feature_importance": {"length": 1.0}}
+
+    class TrainingTracker:
+        def log_run(self, result, model_files):
+            (directory,) = (tmp_path / "fake").iterdir()
+            assert model_files == [directory / "model" / path.name for path in files]
+            assert (directory / "holdout_predictions.csv").is_file()
+            assert (directory / "metrics.json").is_file()
+            if fail:
+                raise ConnectionError("offline")
+            return "training-id"
+
+    def save():
+        return save_experiment(
+            tmp_path,
+            result,
+            predictions,
+            TrainingTracker(),
+            model_files=files,
+            holdout_predictions={"005": "123"},
+            training_report=report,
+        )
+
+    if fail:
+        with pytest.raises(RuntimeError, match="Local results saved") as error:
+            save()
+        (directory,) = (tmp_path / "fake").iterdir()
+        assert str(directory) in str(error.value)
+        assert isinstance(error.value.__cause__, ConnectionError)
+    else:
+        directory = save()
+    assert json.loads((directory / "run.json").read_text()) == {
+        "mlflow_run_id": None if fail else "training-id"
+    }
+    assert json.loads((directory / "training_report.json").read_text()) == report
+    assert json.loads((directory / "metrics.json").read_text()) == build_metrics(result)
+    assert list(read_rows(directory / "holdout_predictions.csv", submission=True)) == [
+        {"chat_id": "005", "target_price": "123"}
+    ]
+    for path in files:
+        assert (directory / "model" / path.name).read_bytes() == path.read_bytes()
+
+
+def test_invalid_bundle_skips_publication_and_tracker(tmp_path, experiment):
+    tracker = FakeTracker()
+    with pytest.raises(ValueError, match="regular model file"):
+        save_experiment(tmp_path, *experiment, tracker, model_files=[tmp_path / "model.cbm"])
+    assert not list((tmp_path / "fake").iterdir())
+    assert not tracker.results

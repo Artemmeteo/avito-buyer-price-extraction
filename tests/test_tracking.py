@@ -141,6 +141,8 @@ def client(monkeypatch):
         MLFLOW_EXPERIMENT_NAME="test-experiment",
     )
     tracker = create_tracker(settings)
+    factory.assert_not_called()
+    assert tracker.client is fake
     factory.assert_called_once_with(tracking_uri="http://localhost:5001")
     return tracker, fake
 
@@ -217,3 +219,77 @@ def test_server_error_before_run_creation(client, fields):
     with pytest.raises(FakeMlflowError):
         tracker.log_run(ExperimentResult(**fields))
     fake.set_terminated.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"training_dataset_sha256": "bad"},
+        {"model_params": {"seed": 12}},
+        {"model_params": {"nested": {"a": 1}}},
+        {"model_params": {"threshold": float("inf")}},
+        {"extra_metrics": {"holdout/macro_f1": float("nan")}},
+        {"extra_metrics": {"holdout/macro_f1": "0.5"}},
+    ],
+)
+def test_invalid_training_metadata(fields, changes):
+    with pytest.raises(ValidationError):
+        ExperimentResult(**fields, **changes)
+
+
+@pytest.mark.parametrize("key", ["val/macro_f1", "val/goods_f1", "performance/inference_seconds"])
+def test_extra_metric_collision(fields, key):
+    result = ExperimentResult(**fields, extra_metrics={key: 0.1})
+    with pytest.raises(ValueError, match="conflict"):
+        build_metrics(result)
+
+
+def test_one_training_run_with_explicit_artifacts(client, fields, tmp_path):
+    tracker, fake = client
+    model_files = [tmp_path / "model.cbm", tmp_path / "manifest.json"]
+    for path in model_files:
+        path.write_bytes(b"synthetic")
+    (tmp_path / "predictions.csv").write_bytes(b"private")
+    result = ExperimentResult(
+        **fields,
+        training_dataset_sha256="b" * 64,
+        model_params={"threshold": -0.125, "best_iteration": 0, "weight_mode": "uniform"},
+        extra_metrics={"holdout/macro_f1": 0.55},
+    )
+    assert tracker.log_run(result, model_files=model_files) == "first"
+    fake.create_run.assert_called_once()
+    fake.log_batch.assert_called_once()
+    batch = fake.log_batch.call_args.kwargs
+    assert {m.key: m.value for m in batch["metrics"]} == build_metrics(result)
+    assert dict(batch["params"]) == {
+        "seed": "42",
+        "model_name": "baseline",
+        "dataset_sha256": "a" * 64,
+        "training_dataset_sha256": "b" * 64,
+        "weight_mode": "uniform",
+        "threshold": "-0.125",
+        "best_iteration": "0",
+    }
+    metrics, *uploads = fake.log_artifact.call_args_list
+    assert Path(metrics.args[1]).name == "metrics.json"
+    assert uploads == [call("first", str(path), artifact_path="model") for path in model_files]
+    fake.set_terminated.assert_called_once_with("first", status="FINISHED")
+
+
+def test_reject_predictions_as_model_artifacts(client, fields, tmp_path):
+    tracker, fake = client
+    path = tmp_path / "predictions.csv"
+    path.write_text("private")
+    with pytest.raises(ValueError, match="artifacts"):
+        tracker.log_run(ExperimentResult(**fields), model_files=[path])
+    fake.create_run.assert_not_called()
+
+
+def test_model_upload_failure_marks_run_failed(client, fields, tmp_path):
+    tracker, fake = client
+    path = tmp_path / "model.cbm"
+    path.write_bytes(b"synthetic")
+    fake.log_artifact.side_effect = [None, OSError("upload failed")]
+    with pytest.raises(OSError, match="upload failed"):
+        tracker.log_run(ExperimentResult(**fields), model_files=[path])
+    fake.set_terminated.assert_called_once_with("first", status="FAILED")
