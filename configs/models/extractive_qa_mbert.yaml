@@ -1,0 +1,25 @@
+backbone:
+  model_name: google-bert/bert-base-multilingual-cased
+  revision: 3f076fdb1ab68d5b2880cb87a0886f315b8146f8
+  max_length: 512
+  stride: 96
+runtime:
+  device: auto
+  precision: auto
+  seed: 42
+question: Какую максимальную цену покупатель готов заплатить?
+max_answer_tokens: 16
+head:
+  dropout: 0.1
+training:
+  epochs: 5
+  batch_size: 4
+  eval_batch_size: 4
+  gradient_accumulation_steps: 8
+  encoder_lr: 2.0e-05
+  head_lr: 0.0003
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  max_grad_norm: 1.0
+  patience: 2
+  num_workers: 0
