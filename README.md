@@ -1,275 +1,154 @@
-# Извлечение цены покупателя из диалога
+# Извлечение максимальной цены покупателя из диалога
 
-Для каждого `chat_id` нужно вернуть максимальную приемлемую цену в исходном написании
-или `NONE`. Категории Goods, Transport, Realty и Services имеют равный вес.
+## Воспроизведение answer.csv
 
-Проект поддерживает исследование данных, оценку покрытия кандидатов, обучение
-CatBoostRanker на CPU, пакетный инференс и проверку формата ответа. Для сравнения
-доступна диагностическая модель `last_match`. [План экспериментов](docs/plan.md).
+Чтобы получить `answer.csv` без обучения, используйте готовый CatBoostRanker.
+Список архивов, контрольные суммы и команды для проверки качества на `val`
+приведены в [WEIGHTS.md](./WEIGHTS.md).
 
-## Локальный запуск
-
-Установите [uv](https://docs.astral.sh/uv/) и [Task](https://taskfile.dev/).
-Из корня проекта выполните
+Понадобятся Python 3.12, [uv](https://docs.astral.sh/uv/) и [Task](https://taskfile.dev/).
+Выполните команды из корня проекта в Bash или Zsh.
 
 ```bash
+uv python install 3.12
 task install
 task prepare
-task eda
 ```
 
-Команды `task prepare` и `task eda` можно запускать независимо. При первом запуске
-проект загрузит [исходный архив Stepik](https://stepik.org/media/attachments/lesson/2756239/Данные_для_кандидатов.zip)
-и проверит SHA-256 архива и трёх CSV. Повторный запуск использует локальные файлы
-после проверки их SHA-256. При неполном наборе добавляются только недостающие CSV.
-Если содержимое отличается от зафиксированной версии, команда завершится с ошибкой
-и сохранит ваши файлы. Укажите пустой каталог, чтобы загрузить чистую копию.
+`task install` устанавливает зависимости из `uv.lock`. Для запуска со своими копиями
+исходных файлов положите `train.csv`, `val.csv` и `test.csv` в
+`data/Данные_для_кандидатов/` до вызова `task prepare`. Команда скачает
+недостающие файлы со Stepik и подготовит обучающую и контрольную выборки.
 
-Для локальных файлов скопируйте `.env.example` в `.env` и задайте
-`BUYER_PRICE_DATA_DIR` — каталог с оригинальными `train.csv`, `val.csv`, `test.csv`.
-Значение по умолчанию — `data/Данные_для_кандидатов/`.
-`BUYER_PRICE_ARTIFACTS_DIR` задаёт путь к результатам (по умолчанию `artifacts/`).
-Отдельно доступны `task data` для загрузки и `task validate-data` для проверки схемы.
+### Запуск с готовыми весами
 
-Для кода используем Python 3.12 и версии из `uv.lock`. Команда `task hooks`
-устанавливает Git-хуки. Команда `task check` проверяет форматирование, выводы
-ноутбука и тесты на синтетических данных. Для CPU-тестов CatBoost команды
-`task test` и `task check`, CI и pre-push автоматически подключают группу
-`catboost`. Базовая установка `task install` её не включает.
-Подготовка, EDA и оценка работают автономно без Docker и MLflow. Трекинг по
-умолчанию отключён (`BUYER_PRICE_TRACKING_ENABLED=false` в `.env.example`).
+Выберите `catboost` для воспроизведения итогового ответа и создайте каталог
+для весов. Для запуска другой модели замените `catboost` на `span_ranker`,
+`cross_encoder` или `extractive_qa`.
 
-## Подготовка данных и EDA
+```bash
+model=catboost
+mkdir -p artifacts/weights
+```
 
-Команда `task prepare` проверяет типы сообщений и очищает train. Из 19 876 строк
-исключены 6 строк с конфликтующими метками для трёх ID, 7 лишних копий и 2 совпадения
-с val. Официальная val сохраняется целиком. Исходные CSV остаются в каталоге данных.
 
-- `artifacts/prepared/train.parquet` содержит исходные поля и колонку `split`.
-  Из 19 861 строки для обучения отведено 15 887 (`train`), для настройки порогов
-  и ранней остановки — 3 974 (`holdout`).
-- `artifacts/prepared/manifest.json` содержит параметры разбиения, число исключений
-  и SHA-256 файлов. В [configs/data.yaml](configs/data.yaml) установлены
-  `seed: 42` и доля holdout 20%. В каждой паре «вертикаль и наличие цены» выбираем
-  долю групп одинаковых payload по хешу seed и payload. Для группы из разных
-  вертикалей берём страту первой строки по строковому ID.
+Веса опубликованы в релизе `weights-v1`, скачайте архив выбранной модели
+из клона репозитория с помощью [GitHub CLI](https://cli.github.com/).
 
-[Ноутбук на Polars](notebooks/01_eda.ipynb) показывает частоты цен и форматов,
-длины диалогов, пересечения выборок, точное покрытие кандидатов и диагностику
-ошибок выбора. Квантили длин заданы в [configs/eda.yaml](configs/eda.yaml).
-В [configs/candidates.yaml](configs/candidates.yaml) параметр `boundary_variants`
-включает дополнительные числовые форматы и варианты границ, а `word_prices` —
-суммы словами. При двух значениях `false` генератор воспроизводит исходный Regex.
-Команда `task eda` установит зависимости группы `eda` и сохранит локальный
-отчёт `artifacts/01_eda.html`. Перед коммитом очистите выводы ячеек.
-Переписки, подготовленный Parquet, CSV, веса и `.env` исключены из Git.
+```bash
+gh release download weights-v1 --pattern "$model.zip" --dir artifacts/weights
+```
 
-## Обучение и повторный запуск CatBoost
+Распакуйте архив и сохраните путь к каталогу модели.
 
-После `task prepare` выполните
+```bash
+uv run --locked python -m zipfile -e "artifacts/weights/$model.zip" artifacts/weights
+model_dir="artifacts/weights/$model"
+```
+
+Запустите модель на CPU для тестовой выборки. Первая команда запишет
+предсказания в `answer.csv`, вторая проверит формат и все 3 349 идентификаторов.
+
+```bash
+task predict MODEL="$model" MODEL_DIR="$model_dir" DEVICE=cpu SPLIT=test FILE=answer.csv
+task validate-submission FILE=answer.csv
+```
+
+### Самостоятельное обучение CatBoostRanker
+
+Этот шаг нужен только для обучения модели с нуля.
 
 ```bash
 task train MODEL=catboost
 ```
 
-Для записи в работающий локальный MLflow запустите команду с
-`BUYER_PRICE_TRACKING_ENABLED=true`. По умолчанию Task использует
-`CONFIG=configs/models/catboost.yaml` и `CANDIDATES_CONFIG=configs/candidates.yaml`.
-Оба пути можно переопределить. Эквивалентная команда CLI
+`task train` обучает CatBoostRanker на CPU и выводит метрики и путь к модели.
+Выполните следующую команду и вставьте путь из строки `Saved model to` целиком,
+включая каталог `model`.
 
 ```bash
-uv run --locked --group catboost --group tracking buyer-price train --model catboost \
-  --config configs/models/catboost.yaml --candidates-config configs/candidates.yaml
+read -r model_dir
 ```
 
-Для ранней остановки используется holdout Pool. Глобальный порог выбирается
-по Macro-F1 на полном holdout, затем модель оценивается на всей val.
-Время обучения складывается из времени построения Pool и вызова `fit`.
-Размер `model.cbm` измеряется в десятичных МБ.
-
-Команда печатает оба Macro-F1 и пути к запуску и модели. В каталоге
-`artifacts/experiments/catboost/<UUID>/` находятся ответы на val в `predictions.csv`,
-ответы на holdout в `holdout_predictions.csv`, файлы `metrics.json`, `result.json`,
-`run.json` и `training_report.json` со счётчиками Pool, весами и важностью признаков.
-Передайте напечатанный путь к каталогу `model/` в `MODEL_DIR` (в CLI — `--model-dir`).
-При загрузке проверяются схема признаков и SHA-256 модели. Порог и настройки
-генератора берутся из `manifest.json`.
-
-После двух дополнительных экспериментов выбран исходный baseline
-`catboost.yaml` (holdout Macro-F1 0,816516, val Macro-F1 0,830618).
-Результаты и аргументация приведены в [docs/catboost.md](docs/catboost.md).
-Команда для воспроизведения обучения с той же конфигурацией
+Сформируйте ответы и проверьте формат CSV и совпадение всех 3 349 идентификаторов с тестовой выборкой.
 
 ```bash
-BUYER_PRICE_TRACKING_ENABLED=false task train MODEL=catboost \
-  CONFIG=configs/models/catboost.yaml CANDIDATES_CONFIG=configs/candidates.yaml
-```
-
-Для выбранной локальной модели путь хранится в `artifacts/baselines/catboost-best.json`.
-Следующие команды воспроизводят инференс из этого bundle и проверку формата.
-
-```bash
-model_dir='artifacts/experiments/catboost/fb4c0ec8-6aa1-4372-ac47-6d64bfe534ac/model'
-export BUYER_PRICE_TRACKING_ENABLED=false
-task predict MODEL=catboost MODEL_DIR="$model_dir" SPLIT=val FILE=artifacts/catboost_val.csv
-task evaluate SPLIT=val FILE=artifacts/catboost_val.csv
-task predict MODEL=catboost MODEL_DIR="$model_dir" SPLIT=holdout FILE=artifacts/catboost_holdout.csv
-task evaluate SPLIT=holdout FILE=artifacts/catboost_holdout.csv
-task experiment MODEL=catboost MODEL_DIR="$model_dir" SPLIT=val
-task predict MODEL=catboost MODEL_DIR="$model_dir" SPLIT=test FILE=artifacts/baselines/answer.csv
-task validate-submission FILE=artifacts/baselines/answer.csv
-```
-
-При повторном обучении подставьте новый путь к `model/` из вывода `task train`.
-
-## Генерация предсказаний
-
-Диагностическая модель `last_match` выбирает последнее совпадение исходного Regex
-в репликах покупателя или возвращает `NONE`. Для проверки pipeline выполните
-
-```bash
-task candidates SPLIT=val
-task predict MODEL=last_match SPLIT=val FILE=artifacts/last_match_val.csv
-task evaluate FILE=artifacts/last_match_val.csv
-task predict MODEL=last_match SPLIT=test FILE=artifacts/last_match_test.csv
-task validate-submission FILE=artifacts/last_match_test.csv
-```
-
-Для `predict` доступны выборки val, holdout и test. Укажите модель и выборку
-явно. Для val и holdout обязательно передайте FILE. Для test значение FILE
-по умолчанию — `answer.csv`. Выборки holdout и train требуют предварительного
-`task prepare`. Размер батча (64 диалога по умолчанию) задаётся в
-[configs/pipeline.yaml](configs/pipeline.yaml).
-Команда `task candidates` поддерживает train, holdout и val и выводит
-число покрытых эталонов, Candidate Recall по вертикалям, micro recall, среднее
-число кандидатов и oracle Macro-F1.
-
-## Локальная оценка и проверка файла
-
-Для готовых предсказаний в формате `chat_id,target_price` выполните
-
-```bash
-task evaluate FILE=artifacts/val_predictions.csv
+task predict MODEL=catboost MODEL_DIR="$model_dir" SPLIT=test FILE=answer.csv
 task validate-submission FILE=answer.csv
 ```
 
-Для проверки оценщика можно создать файл,
-в котором для всех ID из val предсказано `NONE`:
+### Запуск нейросетевых моделей
+
+Для обучения одной из моделей локально выполните соответствующую команду.
+Для каждого нового запуска укажите отдельный пустой каталог чекпойнтов.
 
 ```bash
-uv run --locked python - <<'PY'
-import polars as pl
-from buyer_price.config import Settings
-
-settings = Settings()
-settings.artifacts_dir.mkdir(parents=True, exist_ok=True)
-pl.read_csv(
-    settings.data_dir / "val.csv", columns=["chat_id"], infer_schema=False
-).with_columns(pl.lit("NONE").alias("target_price")).write_csv(
-    settings.artifacts_dir / "val_none.csv"
-)
-PY
-task evaluate FILE=artifacts/val_none.csv
+task train MODEL=span_ranker DEVICE=auto CHECKPOINT_DIR=artifacts/checkpoints/span_ranker
+task train MODEL=cross_encoder DEVICE=auto CHECKPOINT_DIR=artifacts/checkpoints/cross_encoder
+task train MODEL=extractive_qa DEVICE=auto CHECKPOINT_DIR=artifacts/checkpoints/extractive_qa
 ```
 
-Для полного исходного val ожидается Macro-F1 0. Если задан собственный
-`BUYER_PRICE_ARTIFACTS_DIR`, передайте путь к файлу из этого каталога.
+Для обучения на GPU в Google Colab выполните `task colab`, откройте
+[Shared Encoder](notebooks/03_span_ranker.ipynb),
+[Cross-Encoder](notebooks/04_cross_encoder.ipynb) или
+[Extractive QA](notebooks/05_extractive_qa.ipynb).
+Выберите GPU, загрузите `artifacts/buyer-price-colab.zip` в первой ячейке
+и выполните ячейки по порядку. Скачайте и распакуйте архив результата.
+Для получения `answer.csv` укажите в `task predict` соответствующее имя модели
+и путь к её каталогу `model` в `MODEL_DIR`.
 
-Для внутреннего сравнения после `task prepare` используйте отдельный файл
-с предсказаниями по строкам holdout и команду
-`task evaluate SPLIT=holdout FILE=artifacts/holdout_predictions.csv`.
-При чтении Parquet проверяется его SHA-256 из манифеста.
+## Как проверяли качество
 
-По умолчанию `task evaluate` сопоставляет строки со всей `val.csv` по строковым ID
-и выводит C, P, T, Precision, Recall и F1 каждой вертикали. При нулевом знаменателе
-для Precision или Recall выводим 0. Команда `task validate-submission` сверяет ID
-с `test.csv`, проверяет заголовок, дубликаты, число полей и заполненность цены. Цена с запятой должна быть в двойных кавычках.
+После удаления дубликатов, конфликтующих меток и пересечений с валидацией
+из 19 876 обучающих диалогов осталось 19 861. При разбиении с seed 42
+учитывали вертикаль и наличие цены. Одинаковые переписки попадали в одну часть.
+На 15 887 диалогах обучали модели, на 3 974 диалогах holdout выбирали
+конфигурацию, момент остановки обучения и порог для ответа `NONE`.
 
-Для каждой категории считаем `2C / (P + T)`. Здесь C — точные совпадения цен,
-P — число предсказаний цены, T — число эталонных цен. Совпадения `NONE` пропускаем.
-Результат — среднее четырёх F1. Пример из условия и пограничные случаи
-проверяются [тестами](tests/test_evaluation.py).
+Зафиксированные модели сравнивали на всех 3 621 диалогах `val.csv`.
+Для каждой вертикали считали F1 по посимвольному совпадению цены с эталоном.
+Итоговый Macro-F1 — среднее четырёх F1 с равными весами.
+При несовпадении суммы, регистра или внутренних пробелов ответ учитывался
+одновременно как лишнее предсказание и пропуск эталона.
 
-## Запуск эксперимента
+| Модель | Holdout Macro-F1 | Val Macro-F1 |
+|---|---:|---:|
+| CatBoostRanker | 0,816516 | 0,830618 |
+| Shared Encoder Span Ranker | 0,806162 | 0,797966 |
+| Cross-Encoder Ranker | 0,763454 | 0,770621 |
+| Extractive QA | 0,803808 | 0,808180 |
 
-Для автономной оценки на полной val или подготовленном holdout выполните
+**Для сдачи выбран CatBoostRanker (на тестовых данных выбил 0.83).** На полной val он получил F1 0,903937
+в Goods, 0,914286 в Transport, 0,845426 в Realty и 0,658824 в Services.
+
+Extractive QA восстановила 9 из 26 цен holdout вне набора кандидатов.
+По сравнению с CatBoost она пропустила на 12 цен меньше, выдала на 12
+ложных цен больше и ошиблась при выборе фрагмента ещё в 16 диалогах.
+
+
+Для повторной проверки выбранного CatBoostRanker используйте сохранённый путь к модели.
 
 ```bash
-BUYER_PRICE_TRACKING_ENABLED=false uv run --locked buyer-price experiment --model last_match --split val
-BUYER_PRICE_TRACKING_ENABLED=false task experiment MODEL=last_match SPLIT=holdout
+task predict MODEL=catboost MODEL_DIR="$model_dir" SPLIT=val FILE=artifacts/catboost_val.csv
+task evaluate SPLIT=val FILE=artifacts/catboost_val.csv
 ```
 
-Для holdout сначала выполните `task prepare`. Команда Task подключает группу
-`tracking`. Обычный запуск через uv при выключенном трекинге работает с базовыми
-зависимостями для `last_match`. Размер батча берётся из `configs/pipeline.yaml`,
-seed — из `configs/data.yaml` для `last_match` и манифеста модели для CatBoost.
-При оценке готовой модели время обучения равно нулю. Замер инференса
-охватывает вызов `predict_dialogues` вместе с проверкой ответов.
+## Пример ошибки
 
-Каждый запуск создаёт отдельный каталог. По умолчанию результаты находятся
-в `artifacts/experiments/last_match/<UUID>/`. Переменная `BUYER_PRICE_ARTIFACTS_DIR`
-задаёт путь вместо `artifacts/`. В каталоге запуска четыре файла.
+Модель на основе CatBoostRanker иногда пропускала цены, а также не способна была извлекать некоторые цены, которые писались словами, а не числами, из-за чего я перешел к рассмотрению нейросетевых архитектур, чтобы лучше улавливать контекст и распознавать цену, которая написана словами.
 
-- `predictions.csv` с ответами для повторного запуска `task evaluate FILE=...`
-  с той же выборкой `SPLIT`.
-- `metrics.json` с числовыми значениями метрик и времени.
-- `result.json` с именем модели, seed, выборкой, счётчиками, временем,
-  доступным Git-коммитом и SHA-256 файла `val.csv` либо `prepared/train.parquet`.
-- `run.json` с полем `mlflow_run_id`. До успешной записи в MLflow оно равно `null`.
+Также в одном из диалогов об услуге покупатель указал диапозон вес груза в кг.
+Shared Encoder и Cross-Encoder вернули верхнюю границу диапазона как цену, но правильный ответ является `NONE`, так как не было сообщений о цене.
+Чтобы проверить, помогает ли явная разметка числа в контексте, я сравнил
+ошибки двух моделей на диалогах Services в holdout (отцепленная от train выборка). У Cross-Encoder
+кол-во ложных цен при истине `NONE` снизилось с 51 до 45, но число
+пропущенных цен выросло с 14 до 34. F1 в этой вертикали снизился с 0,636
+до 0,511. Поэтому при выборе модели учитывали оба вида ошибок.
 
-## Трекинг экспериментов
+## Рассмотренные модели
 
-Локальный MLflow 3.18.2 использует PostgreSQL и RustFS. Для
-проверки установки выполните `task mlflow:up`, затем `task mlflow:smoke`.
-Интерфейс доступен по адресу [http://127.0.0.1:5001](http://127.0.0.1:5001).
-Настройки, команды повседневной работы, проверка после перезапуска и диагностика
-описаны в [руководстве MLflow](docs/mlflow.md).
-
-Для записи результата на работающий локальный сервер выполните
-
-```bash
-BUYER_PRICE_TRACKING_ENABLED=true task experiment MODEL=last_match SPLIT=val
-```
-
-После локального сохранения адаптер передаёт в MLflow метаданные, агрегированные
-метрики и `metrics.json`. При обучении оба сплита записываются в один run
-вместе с `model/model.cbm` и `model/manifest.json`. CSV и отчёт обучения
-остаются локально. При ошибке трекера
-команда завершается с ошибкой и показывает путь к сохранённым результатам.
-
-## Наблюдение, повлиявшее на выбор модели
-
-На исходной val выбор последнего числового выражения из реплик покупателя дал
-Macro-F1 **0,496680**. Среди кандидатов был точный эталон в 1 212 из 1 264 диалогов
-с ценой. Из 52 пропусков шаблона 13 относятся к ценам без цифр.
-В Services эвристика вернула 379 цен, точных совпадений было 30 при 47 эталонах.
-
-Один тип ошибки в Services — извлечение веса груза как цены. Синтетический пример
-«Нужно перевезти 40 кг» даёт ответ `40` при эталоне `NONE`. Поэтому признаки
-CatBoost учитывают контекст числа, в частности единицы измерения. Каждая
-группа кандидатов заканчивается явным вариантом `NONE`.
-
-Расширенный генератор покрыл 1 247 из 1 264 эталонов на val. Среднее число
-кандидатов на диалог выросло с 1,35 до 1,83 без учёта `NONE`. При идеальном
-выборе из этих кандидатов Macro-F1 достигает 0,989897. Сравнение на внутреннем
-train и полной val воспроизводит `task eda`.
-
-## Передача кода в Colab
-
-`task colab` формирует `artifacts/buyer-price-colab.zip` из клиентского кода, конфигураций,
-ноутбука без outputs и файлов установки. Для Colab достаточно клиентских команд из
-архива. Загрузите ZIP в `/content` на Colab и выполните
-следующую ячейку. Данные загрузятся напрямую со Stepik в виртуальную машину.
-
-```python
-%pip -q install uv
-!unzip -oq /content/buyer-price-colab.zip -d /content/buyer-price
-%cd /content/buyer-price
-!uv sync --locked --no-dev --group eda
-!uv run --locked --no-dev --group eda buyer-price prepare
-!uv run --locked --no-dev --group eda jupyter nbconvert --execute --to html --output-dir=artifacts notebooks/01_eda.ipynb
-```
-
-Скопируйте нужные результаты из временной VM до завершения сессии.
-Перед подключением Colab к локальному трекингу согласуем защищённый туннель,
-аутентификацию и хранение секрета в Colab.
+- **Last Match** — базовое правило без обучения. Берёт последнюю похожую на цену запись в сообщениях покупателя. Если подходящих записей нет, возвращает `NONE`.
+- **CatBoostRanker** ранжирует найденные варианты цены и `NONE` по признакам суммы, окружающих слов и положения реплики в диалоге.
+- **Shared Encoder Span Ranker** один раз кодирует каждое окно диалога с помощью RuBERT. Для каждого варианта цены модель объединяет представление фрагмента с числовыми признаками и оценивает его в контексте диалога.
+- **Cross-Encoder Ranker** выделяет границы каждого варианта цены специальными маркерами и отдельно передаёт фрагмент с контекстом в RuBERT. Полученные оценки сравниваются с оценкой `NONE`.
+- **Extractive QA** получает вопрос о максимальной цене и диалог. Модель выбирает начало и конец ответа в одной реплике покупателя. Если оценка лучшего фрагмента не превышает порог, модель возвращает `NONE`.

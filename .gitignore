@@ -47,3 +47,5 @@ mlflow.db*
 .ipynb_checkpoints/
 .cache/
 .task/
+/docs/
+/AGENTS.md
