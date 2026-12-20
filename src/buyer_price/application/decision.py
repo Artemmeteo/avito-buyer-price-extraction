@@ -1,5 +1,3 @@
-"""Choose an exact buyer span or NONE from raw ranking scores."""
-
 import math
 from collections.abc import Sequence
 from statistics import quantiles
@@ -25,7 +23,6 @@ class RankedPrice(BaseModel):
 
 
 def rank_candidates(group: CandidateGroup, scores: Sequence[float]) -> RankedPrice:
-    """Break ties by the earliest (message_index, start, end) in the dialogue."""
     if len(scores) != len(group.candidates):
         raise ValueError("Expected one score per candidate including NONE")
     if not all(math.isfinite(score) for score in scores):
@@ -33,7 +30,6 @@ def rank_candidates(group: CandidateGroup, scores: Sequence[float]) -> RankedPri
     if len(scores) == 1:
         return RankedPrice(price=None, margin=None)
 
-    # CandidateGroup guarantees exactly one NONE, in the final position.
     score, best = min(
         (
             (float(score), span)
@@ -54,14 +50,12 @@ def select_price(ranked: RankedPrice, threshold: float) -> str:
 
 
 def tune_threshold(examples: Sequence[LabeledDialogue], ranked: Sequence[RankedPrice]) -> float:
-    """Optimize exact Macro-F1 over the complete holdout, including generation misses."""
     if len(examples) != len(ranked):
         raise ValueError("Expected one ranked result per example")
     margins = [result.margin for result in ranked if result.margin is not None]
     thresholds = {0.0}
     if margins:
         low = min(margins)
-        # Equality selects NONE, so the minimum itself excludes the lowest scores.
         thresholds.update((low, max(margins), math.nextafter(low, -math.inf)))
         if len(margins) > 1:
             thresholds.update(quantiles(margins, n=40, method="inclusive"))

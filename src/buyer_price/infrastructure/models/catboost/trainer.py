@@ -40,7 +40,6 @@ def _balanced_weights(
         group = build_candidate_group(example.dialogue, generator)
         if len(group.candidates) > 1 and label_candidates(group, example.target) is not None:
             counts[example.dialogue.vertical] += 1
-    # Each represented vertical has equal total weight. Unseen verticals get unit weight.
     return {
         vertical: counts.total() / (len(counts) * counts[vertical]) if counts[vertical] else 1.0
         for vertical in VERTICALS

@@ -38,7 +38,7 @@ repos:
         pass_filenames: false
       - id: tests
         name: pytest with coverage
-        entry: uv run --locked --group catboost pytest -q
+        entry: uv run --locked --group catboost --group neural pytest -q
         language: system
         pass_filenames: false
         stages: [pre-push]

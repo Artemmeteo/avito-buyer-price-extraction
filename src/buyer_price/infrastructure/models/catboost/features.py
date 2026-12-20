@@ -131,7 +131,6 @@ def _multiplier(scale: str) -> float:
         return 1_000.0
     if _MILLION.fullmatch(scale):
         return 1_000_000.0
-    # Short units such as м, мл and л are ambiguous.
     return math.nan
 
 
@@ -159,7 +158,6 @@ def _price(text: str) -> _Price:
 
 
 def _ranks(prices: list[_Price]) -> dict[tuple[str, float], float]:
-    """Dense rank by currency, with ties for repeated values and boundary variants."""
     values = defaultdict(set)
     for price in prices:
         if math.isfinite(price.value):
@@ -265,8 +263,6 @@ def _context(
 
 
 class _MessageFeatures:
-    """Precompute span boundaries and numeric context once per buyer message."""
-
     def __init__(
         self,
         text: str,

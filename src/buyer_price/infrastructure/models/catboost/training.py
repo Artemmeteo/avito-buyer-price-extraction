@@ -1,5 +1,3 @@
-"""Train one ranker, choose a decision threshold on holdout and publish one run."""
-
 from collections.abc import Sequence
 from itertools import batched
 from pathlib import Path

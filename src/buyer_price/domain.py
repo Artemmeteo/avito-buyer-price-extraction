@@ -42,8 +42,6 @@ class LabeledDialogue(BaseModel):
 
 
 class PriceCandidate(BaseModel):
-    """Half-open character span in one buyer message."""
-
     model_config = ConfigDict(frozen=True, strict=True, extra="forbid")
     message_index: int = Field(ge=0)
     start: int = Field(ge=0)
