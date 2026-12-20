@@ -1,5 +1,3 @@
-"""Create local tracking server credentials on first use."""
-
 import os
 import secrets
 from pathlib import Path

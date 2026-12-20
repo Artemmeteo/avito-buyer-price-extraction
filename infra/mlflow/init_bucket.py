@@ -1,5 +1,3 @@
-"""Ensure the MLflow artifact bucket is accessible before starting the server."""
-
 import os
 
 import boto3
@@ -22,7 +20,6 @@ def ensure_bucket(client: BaseClient, name: str) -> None:
     try:
         client.create_bucket(Bucket=name)
     except ClientError as error:
-        # A concurrent initializer may have created the bucket after our HEAD.
         if error.response["ResponseMetadata"]["HTTPStatusCode"] != 409:
             raise
     client.head_bucket(Bucket=name)
