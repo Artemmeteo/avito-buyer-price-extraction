@@ -47,8 +47,6 @@ def release(tmp_path, monkeypatch):
                     target = uid if i % 2 else "NONE"
                     writer.writerow([uid, "Goods", chat] + ([target] if labeled else []))
             bundle.write(path, path.name)
-    monkeypatch.setattr(download, "CSV_SHA256", {p.name: sha256(p) for p in folder.iterdir()})
-    monkeypatch.setattr(download, "ARCHIVE_SHA256", sha256(archive))
     monkeypatch.setattr(
         download, "fetch_archive", lambda path: path.write_bytes(archive.read_bytes())
     )
@@ -80,20 +78,34 @@ def test_download_recovers_incomplete_cache_and_respects_modified_files(release)
     assert (release / "val.csv").is_file()
     train = release / "train.csv"
     train.write_bytes(b"custom")
-    with pytest.raises(ValueError, match="SHA-256"):
-        ensure_data(release)
+    (release / "test.csv").unlink()
+    ensure_data(release)
     assert train.read_bytes() == b"custom"
+    assert (release / "test.csv").is_file()
 
 
 def test_invalid_release_publishes_nothing(release, monkeypatch):
-    monkeypatch.setitem(download.CSV_SHA256, "test.csv", "wrong")
-    with pytest.raises(ValueError, match="SHA-256"):
+    def incomplete(path):
+        with ZipFile(path, "w") as archive:
+            archive.writestr("train.csv", "train")
+            archive.writestr("val.csv", "val")
+
+    monkeypatch.setattr(download, "fetch_archive", incomplete)
+    with pytest.raises(ValueError, match=r"exactly one test\.csv"):
         ensure_data(release)
     assert not list(release.iterdir())
-    monkeypatch.setattr(download, "ARCHIVE_SHA256", "wrong")
-    with pytest.raises(ValueError, match=r"stepik\.zip"):
+    monkeypatch.setattr(download, "fetch_archive", lambda path: path.write_bytes(b"invalid"))
+    with pytest.raises(ValueError, match="Invalid Stepik ZIP"):
         ensure_data(release)
     assert not list(release.iterdir())
+
+
+def test_existing_files_do_not_require_original_hashes(release, monkeypatch):
+    ensure_data(release)
+    (release / "train.csv").write_bytes(b"local")
+    monkeypatch.setattr(download, "fetch_archive", lambda _: pytest.fail("unexpected download"))
+    ensure_data(release)
+    assert (release / "train.csv").read_bytes() == b"local"
 
 
 def test_stream_download(tmp_path, monkeypatch):

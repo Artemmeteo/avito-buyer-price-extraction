@@ -42,7 +42,6 @@ def datasets(tmp_path, monkeypatch):
     frame(["042", "002"], [NO_PRICE, PRICE]).write_csv(data_dir / "val.csv")
     frame(["006", "003"], [PRICE, NO_PRICE]).drop("target").write_csv(data_dir / "test.csv")
     hashes = {path.name: sha256(path) for path in data_dir.iterdir()}
-    monkeypatch.setattr(download, "CSV_SHA256", hashes)
     monkeypatch.setattr(download, "fetch_archive", lambda path: pytest.fail("unexpected download"))
 
     prepared_dir = tmp_path / "prepared"

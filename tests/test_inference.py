@@ -12,7 +12,6 @@ from buyer_price.bootstrap import create_predictor
 from buyer_price.cli import main
 from buyer_price.config import PipelineConfig
 from buyer_price.domain import NO_PRICE, VERTICALS, Dialogue, LabeledDialogue, Message
-from buyer_price.download import sha256
 from buyer_price.evaluation import Counts
 from buyer_price.infrastructure.predictions import read_rows, write_predictions
 
@@ -183,7 +182,6 @@ def release(tmp_path, monkeypatch):
                 if split != "test":
                     row.append(PRICE)
                 writer.writerow(row)
-    monkeypatch.setattr(download, "CSV_SHA256", {p.name: sha256(p) for p in data_dir.iterdir()})
     monkeypatch.setattr(download, "fetch_archive", lambda path: pytest.fail("unexpected download"))
     monkeypatch.setenv("BUYER_PRICE_DATA_DIR", str(data_dir))
     monkeypatch.setenv("BUYER_PRICE_ARTIFACTS_DIR", str(tmp_path))

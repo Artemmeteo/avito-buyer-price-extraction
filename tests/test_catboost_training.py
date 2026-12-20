@@ -50,9 +50,6 @@ def release(tmp_path, monkeypatch):
         if split == "test":
             frame = frame.drop("target")
         frame.write_csv(data / f"{split}.csv")
-    monkeypatch.setattr(
-        download, "CSV_SHA256", {path.name: sha256(path) for path in data.iterdir()}
-    )
     monkeypatch.setattr(download, "fetch_archive", lambda _: pytest.fail("unexpected download"))
     monkeypatch.setenv("BUYER_PRICE_DATA_DIR", str(data))
     monkeypatch.setenv("BUYER_PRICE_ARTIFACTS_DIR", str(tmp_path))

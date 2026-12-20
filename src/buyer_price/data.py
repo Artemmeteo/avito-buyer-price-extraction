@@ -1,5 +1,3 @@
-"""Validate the public splits and construct a reproducible internal training split."""
-
 import hashlib
 from collections import defaultdict
 from pathlib import Path
@@ -10,10 +8,9 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from buyer_price.domain import NO_PRICE, VERTICALS, Message
-from buyer_price.download import ensure_data, sha256, verify
+from buyer_price.download import SPLITS, ensure_data, sha256, verify
 
 MESSAGES = TypeAdapter(list[Message])
-SPLITS = ("train", "val", "test")
 
 
 class SplitConfig(BaseModel):
