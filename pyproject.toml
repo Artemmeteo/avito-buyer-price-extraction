@@ -35,9 +35,40 @@ dev = [
     "pytest-cov>=7.0.0,<8.0.0",
     "ruff>=0.15.0,<0.16.0",
 ]
+neural = [
+    "torch==2.9.1",
+    "transformers==4.57.*",
+    "numpy>=2,<3",
+    "safetensors>=0.5,<1",
+]
+neural-cuda = [
+    "torch==2.9.1 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "transformers==4.57.* ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "numpy>=2,<3 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "safetensors>=0.5,<1 ; sys_platform == 'linux' and platform_machine == 'x86_64'",
+]
 tracking = [
     "mlflow-skinny==3.18.2",
 ]
+
+[tool.uv]
+conflicts = [[{ group = "neural" }, { group = "neural-cuda" }]]
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", group = "neural", marker = "sys_platform == 'linux'" },
+    { index = "pytorch-cu126", group = "neural-cuda" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/buyer_price"]
@@ -87,6 +118,9 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "src/buyer_price/infrastructure/experiments.py" = ["S603"]
+"notebooks/03_span_ranker.ipynb" = ["S603"]
+"notebooks/04_cross_encoder.ipynb" = ["S603"]
+"notebooks/05_extractive_qa.ipynb" = ["S603"]
 "src/buyer_price/infrastructure/candidates.py" = ["RUF001"]
 "src/buyer_price/infrastructure/models/catboost/features.py" = ["RUF001"]
 "tests/test_catboost_features.py" = ["RUF001"]

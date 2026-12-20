@@ -30,7 +30,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install locked dependencies
-        run: uv sync --locked --group catboost
+        run: uv sync --locked --group catboost --group neural
 
       - name: Check notebook outputs
         run: python scripts/check_notebooks.py
@@ -46,7 +46,9 @@ jobs:
 
       - name: Test with branch coverage
         id: tests
-        run: uv run --locked --group catboost pytest -q
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: uv run --locked --group catboost --group neural pytest -q
 
       - name: Upload coverage report
         if: ${{ !cancelled() && steps.tests.outcome != 'skipped' }}
