@@ -9,6 +9,25 @@ from uuid import uuid4
 from buyer_price.application.tracking import ExperimentResult, ExperimentTracker, build_metrics
 from buyer_price.infrastructure.predictions import write_predictions
 
+MODEL_FILES = frozenset(
+    {
+        "model.cbm",
+        "model.safetensors",
+        "manifest.json",
+        "config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "special_tokens_map.json",
+        "added_tokens.json",
+        "vocab.txt",
+        "vocab.json",
+        "merges.txt",
+        "spiece.model",
+        "tokenizer.model",
+        "sentencepiece.bpe.model",
+    }
+)
+
 
 def current_git_commit() -> str | None:
     git = shutil.which("git")
@@ -20,14 +39,24 @@ def current_git_commit() -> str | None:
     return revision.stdout.strip() if revision.returncode == 0 else None
 
 
+def git_metadata() -> tuple[str | None, bool | None]:
+    git = shutil.which("git")
+    if git is None:
+        return None, None
+    status = subprocess.run(
+        [git, "status", "--porcelain"], capture_output=True, text=True, check=False
+    )
+    return current_git_commit(), bool(status.stdout.strip()) if status.returncode == 0 else None
+
+
 def _write_json(path: Path, data: object) -> None:
     path.write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
 def validate_model_files(files: Sequence[Path]) -> None:
     names = {path.name for path in files}
-    if len(names) != len(files) or not names <= {"model.cbm", "manifest.json"}:
-        raise ValueError("Expected distinct model.cbm or manifest.json artifacts")
+    if len(names) != len(files) or not names <= MODEL_FILES:
+        raise ValueError("Expected distinct, allowlisted model artifacts")
     for path in files:
         if not path.is_file() or path.is_symlink():
             raise ValueError(f"Expected a regular model file: {path}")

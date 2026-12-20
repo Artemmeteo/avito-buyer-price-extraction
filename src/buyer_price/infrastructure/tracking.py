@@ -1,5 +1,3 @@
-"""Optional MLflow adapter for completed experiments."""
-
 from __future__ import annotations
 
 import json
@@ -29,7 +27,6 @@ def get_or_create_experiment(client: MlflowClient, name: str) -> str:
     except MlflowException as error:
         if error.error_code != "RESOURCE_ALREADY_EXISTS":
             raise
-        # Another process may have created the experiment after the lookup.
         experiment = client.get_experiment_by_name(name)
         if experiment is None:
             raise
@@ -43,7 +40,6 @@ class MLflowTracker:
 
     @cached_property
     def client(self) -> MlflowClient:
-        # Initialize the client only after the local experiment has been published.
         from mlflow import MlflowClient
 
         return MlflowClient(tracking_uri=self.tracking_uri)

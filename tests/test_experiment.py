@@ -176,3 +176,39 @@ def test_invalid_bundle_skips_publication_and_tracker(tmp_path, experiment):
         save_experiment(tmp_path, *experiment, tracker, model_files=[tmp_path / "model.cbm"])
     assert not list((tmp_path / "fake").iterdir())
     assert not tracker.results
+
+
+def test_sync_saved_run_once(tmp_path, experiment, monkeypatch):
+    import runpy
+    from unittest.mock import Mock
+
+    monkeypatch.setenv("BUYER_PRICE_TRACKING_ENABLED", "false")
+    directory = save_experiment(tmp_path, *experiment, create_experiment_tracker())
+    model = directory / "model"
+    model.mkdir()
+    weights = model / "model.cbm"
+    weights.write_bytes(b"model")
+    private = directory / "predictions.csv"
+    before = private.read_bytes()
+    tracker = Mock()
+    tracker.log_run.return_value = "synced"
+    monkeypatch.setattr("buyer_price.infrastructure.tracking.create_tracker", lambda _: tracker)
+    sync = runpy.run_path("scripts/log_saved_experiment.py")["sync_run"]
+    with pytest.raises(ValueError, match="ENABLED"):
+        sync(directory)
+    monkeypatch.setenv("BUYER_PRICE_TRACKING_ENABLED", "true")
+    invalid = model / "checkpoint.pt"
+    invalid.touch()
+    with pytest.raises(ValueError, match="artifacts"):
+        sync(directory)
+    invalid.rename(directory / invalid.name)
+    tracker.log_run.assert_not_called()
+    tracker.log_run.side_effect = OSError("offline")
+    with pytest.raises(OSError):
+        sync(directory)
+    assert json.loads((directory / "run.json").read_text()) == {"mlflow_run_id": None}
+    tracker.reset_mock(side_effect=True)
+    assert sync(directory) == sync(directory) == "synced"
+    tracker.log_run.assert_called_once_with(experiment[0], model_files=[weights])
+    assert private.read_bytes() == before
+    assert json.loads((directory / "run.json").read_text()) == {"mlflow_run_id": "synced"}
