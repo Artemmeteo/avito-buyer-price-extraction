@@ -1,5 +1,3 @@
-"""Keep executed cells and embedded attachments out of shared notebooks."""
-
 import json
 from pathlib import Path
 
